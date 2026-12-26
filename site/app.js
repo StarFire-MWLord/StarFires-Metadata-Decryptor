@@ -1,6 +1,10 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-const worker = new Worker('worker.js');
+// The ?v= build id (stamped per deploy, see .github/workflows/pages.yml) busts the
+// browser cache so a reload after a new deploy always loads the fresh worker + WASM,
+// instead of the stale one GitHub Pages serves for up to its 10-minute max-age.
+const BUILD = new URL(document.currentScript.src).searchParams.get('v') || '';
+const worker = new Worker('worker.js?v=' + BUILD);
 const utf8 = new TextEncoder();
 
 let name = '';

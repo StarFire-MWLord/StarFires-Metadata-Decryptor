@@ -1,6 +1,10 @@
 // Runs the WebAssembly engine off the page thread.
-importScripts('pkg/metadata_decryptor_web.js');
-const ready = wasm_bindgen('pkg/metadata_decryptor_web_bg.wasm');
+// Carry the ?v= build id (from app.js) onto the engine URLs so a new deploy's WASM
+// is fetched fresh rather than served stale from the browser cache.
+const V = new URLSearchParams(self.location.search).get('v');
+const q = V ? '?v=' + V : '';
+importScripts('pkg/metadata_decryptor_web.js' + q);
+const ready = wasm_bindgen('pkg/metadata_decryptor_web_bg.wasm' + q);
 ready.then(() => self.postMessage({ type: 'ready' }));
 
 self.onmessage = async (e) => {
