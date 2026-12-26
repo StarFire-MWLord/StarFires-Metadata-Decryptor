@@ -292,6 +292,181 @@ pub mod gmw {
     }
 }
 
+// ------------------------------------------------- Baboon XXTEA container ----
+//
+// Some Unity 2022.3 builds (e.g. the "Baboon" Meta/Oculus title, metadata v29)
+// wrap global-metadata.dat in a custom container peeled by libil2cpp.so itself,
+// with no outer magic (the file just starts with high-entropy bytes):
+//   * a small blob at the front is XXTEA-encrypted (Wheeler's length-trailer
+//     convention, DELTA 0x9e3779b9, 128-bit key) and decrypts to a ~684-byte
+//     "descriptor" holding every metadata section's file offset;
+//   * each section lives at file[desc[field] + 0x1e4]; most are stored plain,
+//     but the string-literal data block is position-XOR scrambled (^= 0x0d - i).
+// The scheme and all constants were recovered from libil2cpp.so and verified
+// (reads every string literal of the known build). This peels it far enough to
+// rebuild a standard v29 file carrying the two string-literal tables, which is
+// what the string editor needs. Re-encryption isn't supported yet, so the result
+// is reported read-only (Scheme::Custom).
+pub mod baboon {
+    use super::SANITY;
+
+    // XXTEA key: the ASCII string the loader derives from obfuscated .rodata.
+    const KEY_BYTES: &[u8; 16] = b"b5e412443b9a4032";
+    const DELTA: u32 = 0x9e37_79b9;
+    // Where each referenced section sits: file[desc[field] + BIAS].
+    const BIAS: i64 = 0x1e4;
+    // Descriptor field offsets (this build): string-literal index and data.
+    const SL_OFF_FIELD: usize = 0x58;
+    const SLD_OFF_FIELD: usize = 0x1f0;
+    const SLD_SIZE_FIELD: usize = 0x190;
+
+    fn u32le(b: &[u8], o: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+    }
+    fn i32le(b: &[u8], o: usize) -> Option<i32> {
+        Some(i32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+    }
+
+    fn key() -> [u32; 4] {
+        let mut k = [0u32; 4];
+        for i in 0..4 {
+            k[i] = u32::from_le_bytes(KEY_BYTES[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        k
+    }
+
+    /// Standard XXTEA decrypt of `v` (n 32-bit words) with a 128-bit key.
+    fn xxtea_decrypt(v: &mut [u32], key: &[u32; 4]) {
+        let n = v.len();
+        if n < 2 {
+            return;
+        }
+        let mut rounds = 6 + 52 / n as u32;
+        let mut sum = rounds.wrapping_mul(DELTA);
+        let mut y = v[0];
+        let mx = |sum: u32, y: u32, z: u32, p: usize, e: u32, key: &[u32; 4]| {
+            (((z >> 5) ^ (y << 2)).wrapping_add((y >> 3) ^ (z << 4)))
+                ^ ((sum ^ y).wrapping_add(key[((p as u32 & 3) ^ e) as usize] ^ z))
+        };
+        while rounds > 0 {
+            let e = (sum >> 2) & 3;
+            let mut p = n - 1;
+            while p > 0 {
+                let z = v[p - 1];
+                v[p] = v[p].wrapping_sub(mx(sum, y, z, p, e, key));
+                y = v[p];
+                p -= 1;
+            }
+            let z = v[n - 1];
+            v[0] = v[0].wrapping_sub(mx(sum, y, z, 0, e, key));
+            y = v[0];
+            sum = sum.wrapping_sub(DELTA);
+            rounds -= 1;
+        }
+    }
+
+    /// Decrypt the front XXTEA blob to the descriptor, or None if `enc` doesn't fit.
+    fn descriptor(enc: &[u8]) -> Option<Vec<u8>> {
+        let fw = u32le(enc, 0)?;
+        let idxoff = 0xfffd_0e51u32.wrapping_sub(fw) as usize;
+        if idxoff < 4 || idxoff > enc.len() {
+            return None;
+        }
+        let x22 = u32le(enc, idxoff - 4)?.wrapping_add(0x6_21cf) as usize;
+        if x22 < 8 || x22 > 0x10_0000 || 4 + x22 > enc.len() {
+            return None;
+        }
+        let blob = &enc[4..4 + x22];
+        let n = x22.div_ceil(4);
+        let mut v = vec![0u32; n];
+        for (i, w) in v.iter_mut().enumerate() {
+            let s = i * 4;
+            let take = (x22 - s).min(4);
+            let mut word = [0u8; 4];
+            word[..take].copy_from_slice(&blob[s..s + take]);
+            *w = u32::from_le_bytes(word);
+        }
+        xxtea_decrypt(&mut v, &key());
+        let tl = *v.last()? as usize; // length trailer (Wheeler convention)
+        if tl < 0x1f4 || tl > n * 4 {
+            return None;
+        }
+        let mut p = Vec::with_capacity(tl);
+        for w in &v {
+            p.extend_from_slice(&w.to_le_bytes());
+        }
+        p.truncate(tl);
+        // The loader swaps the first and last byte, then patches two header bytes.
+        p.swap(0, tl - 1);
+        p[5] ^= 0x59;
+        p[9] ^= 0x27;
+        Some(p)
+    }
+
+    /// Try to peel a Baboon container to a standard v29 file with the string-literal
+    /// tables. Returns None if `enc` isn't this scheme (so callers can fall through).
+    pub fn try_decrypt(enc: &[u8]) -> Option<Vec<u8>> {
+        let p = descriptor(enc)?;
+        let bias_off = |field: usize| -> Option<usize> {
+            let v = i32le(&p, field)? as i64 + BIAS;
+            if v < 0 || v as u64 > enc.len() as u64 { None } else { Some(v as usize) }
+        };
+        let sl_off = bias_off(SL_OFF_FIELD)?;
+        let sld_off = bias_off(SLD_OFF_FIELD)?;
+        let sld_size = i32le(&p, SLD_SIZE_FIELD)?;
+        if sld_size <= 0 {
+            return None;
+        }
+        let sld_size = sld_size as usize;
+        // The literal index runs from its offset up to where the data block begins.
+        if !(sl_off > 0 && sl_off < sld_off) || sld_off.checked_add(sld_size)? > enc.len() {
+            return None;
+        }
+        let sl_size = sld_off - sl_off;
+        if sl_size == 0 || sl_size % 8 != 0 {
+            return None;
+        }
+        let table0 = &enc[sl_off..sl_off + sl_size];
+        // Validate the stringLiteral index: {u32 length, u32 dataIndex} with dataIndex
+        // the running sum of the lengths, all inside the data block. This is a strong
+        // signature, so a non-Baboon file that happens to pass XXTEA is rejected here.
+        let mut cum: u64 = 0;
+        for e in table0.chunks_exact(8) {
+            let len = u32::from_le_bytes(e[0..4].try_into().ok()?) as u64;
+            let didx = u32::from_le_bytes(e[4..8].try_into().ok()?) as u64;
+            if didx != cum {
+                return None;
+            }
+            cum += len;
+            if cum > sld_size as u64 {
+                return None;
+            }
+        }
+        // Descramble the string-literal data block (position-dependent XOR).
+        let mut data = enc[sld_off..sld_off + sld_size].to_vec();
+        for (i, b) in data.iter_mut().enumerate() {
+            *b ^= 0x0du8.wrapping_sub(i as u8);
+        }
+        // Emit a standard v29 file: header + stringLiteral (table 0) + data (table 1).
+        let mut out = vec![0u8; 8 + 8 * 2];
+        out[..4].copy_from_slice(&SANITY.to_le_bytes());
+        out[4..8].copy_from_slice(&29i32.to_le_bytes());
+        let put = |i: usize, body: &[u8], out: &mut Vec<u8>| {
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+            let at = out.len() as u32;
+            out.extend_from_slice(body);
+            let hp = 8 + 8 * i;
+            out[hp..hp + 4].copy_from_slice(&at.to_le_bytes());
+            out[hp + 4..hp + 8].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        };
+        put(0, table0, &mut out);
+        put(1, &data, &mut out);
+        Some(out)
+    }
+}
+
 // ---------------------------------------------------------------- ELF ----
 
 struct Elf<'a> {
@@ -1043,6 +1218,8 @@ pub enum Scheme {
     Native(NativeMap),
     /// recovered by a generic attack; can't be written back
     Fallback(String),
+    /// decrypted by a recognised custom scheme (e.g. Baboon); re-encryption not yet supported
+    Custom(String),
 }
 
 pub struct Analysis {
@@ -1087,6 +1264,19 @@ pub fn analyze<R: std::io::Read + std::io::Seek>(reader: R, prog: Prog) -> Resul
             }
             Err(e) => Err(format!("Unwrapped the GMW1 container, but the inner metadata uses a protection this tool doesn't know: {e}")),
         };
+    }
+    // Baboon-style XXTEA container (no outer magic; peeled inside libil2cpp.so). Rebuild a
+    // standard v29 file carrying the string-literal tables so the editor can read them. This
+    // only needs the metadata bytes, so it runs before the (slow) library scans below.
+    if let Some(std) = baboon::try_decrypt(&enc) {
+        prog(6, 1.0, "Finished");
+        return Ok(Analysis {
+            encrypted: enc.clone(),
+            standard: std,
+            scheme: Scheme::Custom("a Baboon-style XXTEA container (string literals recovered; re-encryption isn't supported yet)".into()),
+            unity,
+            gmw: None,
+        });
     }
     // Any other custom runtime wrapper (its own ASCII tag at the start) is unwrapped in memory,
     // not from the file, so neither the native loader nor the generic attacks can touch it. Stop
@@ -1244,6 +1434,15 @@ pub fn decrypt(apk: &Path, out_root: &Path, prog: Prog) -> Result<PathBuf, Strin
         prog(6, 0.95, "Metadata isn't encrypted; copying it");
         std::fs::create_dir_all(&out_dir).map_err(|e| format!("Couldn't create the folder: {e}"))?;
         std::fs::write(&out_file, &enc).map_err(|e| format!("Couldn't save the file: {e}"))?;
+        prog(6, 1.0, "Finished");
+        return Ok(out_file);
+    }
+
+    // Baboon-style XXTEA container: peel to a standard v29 file (string-literal tables).
+    if let Some(std) = baboon::try_decrypt(&enc) {
+        prog(6, 0.95, "Saving to the Desktop");
+        std::fs::create_dir_all(&out_dir).map_err(|e| format!("Couldn't create the folder: {e}"))?;
+        std::fs::write(&out_file, &std).map_err(|e| format!("Couldn't save the file: {e}"))?;
         prog(6, 1.0, "Finished");
         return Ok(out_file);
     }

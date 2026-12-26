@@ -22,6 +22,7 @@ fn info(a: &Analysis) -> serde_json::Value {
         Scheme::Plain => ("plain", "The metadata wasn't encrypted.".to_string()),
         Scheme::Native(m) => ("native", format!("Decrypted with the keys read from libil2cpp.so ({} tables, {} encrypted).", m.tables.len(), m.tables.iter().filter(|t| t.key.is_some()).count())),
         Scheme::Fallback(h) => ("fallback", format!("Decrypted by a generic attack: {h}.")),
+        Scheme::Custom(h) => ("custom", format!("Decrypted {h}.")),
     };
     let strings = strings::read(&a.standard).map(|v| v.len() as i64).unwrap_or(-1);
     let how = if a.gmw.is_some() {
@@ -39,7 +40,7 @@ fn info(a: &Analysis) -> serde_json::Value {
         "size": a.standard.len(),
         "encryptedSize": a.encrypted.len(),
         "strings": strings,
-        "canReencrypt": !matches!(a.scheme, Scheme::Fallback(_)),
+        "canReencrypt": !matches!(a.scheme, Scheme::Fallback(_) | Scheme::Custom(_)),
     })
 }
 
@@ -130,6 +131,7 @@ pub fn build(edits_json: &str) -> Result<Built, String> {
                 (enc, "Re-encrypted with the game's own keys and checked by decrypting it again.")
             }
             Scheme::Fallback(_) => return Err("This APK was decrypted by a generic attack, which can't be reversed. Download the decrypted file instead.".into()),
+            Scheme::Custom(_) => return Err("This APK's metadata uses a custom container that this tool can decrypt but can't re-encrypt yet. Download the decrypted file instead.".into()),
         };
         let inner_grew: i64 = encrypted.len() as i64 - a.encrypted.len() as i64;
         // If the APK wrapped the metadata in a GMW1 container, wrap the (re-encrypted) inner
