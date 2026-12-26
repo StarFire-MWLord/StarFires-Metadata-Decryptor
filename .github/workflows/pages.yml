@@ -31,6 +31,11 @@ jobs:
           cd web
           cargo build --release --lib --target wasm32-unknown-unknown
           wasm-bindgen --target no-modules --out-dir ../site/pkg target/wasm32-unknown-unknown/release/metadata_decryptor_web.wasm
+      - name: Stamp a cache-busting build id
+        # Replaces the __BUILD__ token in index.html with this commit's short SHA. It flows
+        # to app.js, worker.js and the WASM via ?v=, so a reload after a deploy always loads
+        # the fresh engine instead of the copy GitHub Pages caches for up to 10 minutes.
+        run: sed -i "s/__BUILD__/${GITHUB_SHA::12}/g" site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
