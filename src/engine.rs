@@ -294,19 +294,18 @@ pub mod gmw {
 
 // ------------------------------------------------- Baboon XXTEA container ----
 //
-// Some Unity 2022.3 builds (e.g. the "Baboon" Meta/Oculus title, metadata v29)
+// Some Unity 2022.3 builds (e.g. the "Baboon" Meta/Oculus title, metadata v31)
 // wrap global-metadata.dat in a custom container peeled by libil2cpp.so itself,
 // with no outer magic (the file just starts with high-entropy bytes):
 //   * a small blob at the front is XXTEA-encrypted (Wheeler's length-trailer
-//     convention, DELTA 0x9e3779b9, 128-bit key) and decrypts to a ~684-byte
-//     "descriptor" holding every metadata section's file offset;
-//   * each section lives at file[desc[field] + 0x1e4]; most are stored plain,
-//     but the string-literal data block is position-XOR scrambled (^= 0x0d - i).
-// The scheme and all constants were recovered from libil2cpp.so and verified
-// (reads every string literal of the known build). This peels it far enough to
-// rebuild a standard v29 file carrying the two string-literal tables, which is
-// what the string editor needs. Re-encryption isn't supported yet, so the result
-// is reported read-only (Scheme::Custom).
+//     convention, DELTA 0x9e3779b9, 128-bit key) and decrypts to a 684-byte
+//     "descriptor" holding every metadata section's offset and size;
+//   * a section lives at file[desc[field] + 0x1e4]; together they tile the file.
+//     All are stored plain except the string-literal data (^= 0x0d - i) and the
+//     identifier string table (^= i + 0x5f), with i relative to the section.
+// The scheme and all constants were recovered from libil2cpp.so and verified by
+// dumping the known build from the rebuilt standard file. Re-encryption isn't
+// supported yet, so the result is reported read-only (Scheme::Custom).
 pub mod baboon {
     use super::SANITY;
 
@@ -315,10 +314,18 @@ pub mod baboon {
     const DELTA: u32 = 0x9e37_79b9;
     // Where each referenced section sits: file[desc[field] + BIAS].
     const BIAS: i64 = 0x1e4;
-    // Descriptor field offsets (this build): string-literal index and data.
-    const SL_OFF_FIELD: usize = 0x58;
-    const SLD_OFF_FIELD: usize = 0x1f0;
-    const SLD_SIZE_FIELD: usize = 0x190;
+    // (offset field, size field) in the descriptor for each section of this build, in
+    // standard v31 header order. The two Windows Runtime tables (28 and 29) are empty.
+    const FIELDS: [(usize, usize); 29] = [
+        (0x58, 0x270), (0x1f0, 0x190), (0x90, 0x1d8), (0x158, 0x140), (0x164, 0x24),
+        (0x240, 0x21c), (0x200, 0x40), (0x118, 0x268), (0xdc, 0x290), (0xb4, 0x1b0),
+        (0x1e8, 0xf4), (0x20c, 0x15c), (0x238, 0x150), (0x1c8, 0x16c), (0x134, 0x10c),
+        (0x80, 0x180), (0x1bc, 0x0), (0x84, 0xa8), (0x1a4, 0x27c), (0x98, 0x10),
+        (0x228, 0x2c), (0x124, 0x100), (0x254, 0x5c), (0x284, 0xa0), (0x74, 0x68),
+        (0x1c, 0x29c), (0x184, 0x104), (0x25c, 0xc0), (0x1dc, 0x230),
+    ];
+    const VERSION: i32 = 31;
+    const PAIRS: usize = 31;
 
     fn u32le(b: &[u8], o: usize) -> Option<u32> {
         Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
@@ -403,66 +410,67 @@ pub mod baboon {
         Some(p)
     }
 
-    /// Try to peel a Baboon container to a standard v29 file with the string-literal
-    /// tables. Returns None if `enc` isn't this scheme (so callers can fall through).
+    /// Try to peel a Baboon container to a standard v31 file. Returns None if `enc`
+    /// isn't this scheme (so callers can fall through).
     pub fn try_decrypt(enc: &[u8]) -> Option<Vec<u8>> {
         let p = descriptor(enc)?;
-        let bias_off = |field: usize| -> Option<usize> {
-            let v = i32le(&p, field)? as i64 + BIAS;
-            if v < 0 || v as u64 > enc.len() as u64 { None } else { Some(v as usize) }
-        };
-        let sl_off = bias_off(SL_OFF_FIELD)?;
-        let sld_off = bias_off(SLD_OFF_FIELD)?;
-        let sld_size = i32le(&p, SLD_SIZE_FIELD)?;
-        if sld_size <= 0 {
-            return None;
+        let mut sections: Vec<&[u8]> = Vec::with_capacity(FIELDS.len());
+        let mut next = None;
+        for &(off_field, size_field) in &FIELDS {
+            let start = usize::try_from(i32le(&p, off_field)? as i64 + BIAS).ok()?;
+            let size = usize::try_from(i32le(&p, size_field)?).ok()?;
+            let end = start.checked_add(size)?;
+            // Sections follow each other with no gap: a strong check that the layout fits.
+            if next.is_some_and(|n| n != start) {
+                return None;
+            }
+            next = Some(end);
+            sections.push(enc.get(start..end)?);
         }
-        let sld_size = sld_size as usize;
-        // The literal index runs from its offset up to where the data block begins.
-        if !(sl_off > 0 && sl_off < sld_off) || sld_off.checked_add(sld_size)? > enc.len() {
-            return None;
-        }
-        let sl_size = sld_off - sl_off;
-        if sl_size == 0 || sl_size % 8 != 0 {
-            return None;
-        }
-        let table0 = &enc[sl_off..sl_off + sl_size];
-        // Validate the stringLiteral index: {u32 length, u32 dataIndex} with dataIndex
-        // the running sum of the lengths, all inside the data block. This is a strong
-        // signature, so a non-Baboon file that happens to pass XXTEA is rejected here.
+        // The literal index: {u32 length, u32 dataIndex}, dataIndex the running sum.
         let mut cum: u64 = 0;
-        for e in table0.chunks_exact(8) {
+        if sections[0].len() % 8 != 0 {
+            return None;
+        }
+        for e in sections[0].chunks_exact(8) {
             let len = u32::from_le_bytes(e[0..4].try_into().ok()?) as u64;
-            let didx = u32::from_le_bytes(e[4..8].try_into().ok()?) as u64;
-            if didx != cum {
+            if u32::from_le_bytes(e[4..8].try_into().ok()?) as u64 != cum {
                 return None;
             }
             cum += len;
-            if cum > sld_size as u64 {
-                return None;
-            }
         }
-        // Descramble the string-literal data block (position-dependent XOR).
-        let mut data = enc[sld_off..sld_off + sld_size].to_vec();
-        for (i, b) in data.iter_mut().enumerate() {
-            *b ^= 0x0du8.wrapping_sub(i as u8);
+        if cum > sections[1].len() as u64 {
+            return None;
         }
-        // Emit a standard v29 file: header + stringLiteral (table 0) + data (table 1).
-        let mut out = vec![0u8; 8 + 8 * 2];
+        let head = 8 + 8 * PAIRS;
+        let mut out = vec![0u8; head];
         out[..4].copy_from_slice(&SANITY.to_le_bytes());
-        out[4..8].copy_from_slice(&29i32.to_le_bytes());
-        let put = |i: usize, body: &[u8], out: &mut Vec<u8>| {
+        out[4..8].copy_from_slice(&VERSION.to_le_bytes());
+        let mut rest = sections.iter().enumerate();
+        for i in 0..PAIRS {
+            let (index, body): (usize, &[u8]) = if i == 28 || i == 29 {
+                (i, &[])
+            } else {
+                let (j, b) = rest.next()?;
+                (j, b)
+            };
             while out.len() % 4 != 0 {
                 out.push(0);
             }
-            let at = out.len() as u32;
+            let at = out.len();
             out.extend_from_slice(body);
+            // Position-dependent XOR on the two string blocks.
+            for (k, b) in out[at..].iter_mut().enumerate() {
+                match (body.is_empty(), index) {
+                    (false, 1) => *b ^= 0x0du8.wrapping_sub(k as u8),
+                    (false, 2) => *b ^= 0x5fu8.wrapping_add(k as u8),
+                    _ => break,
+                }
+            }
             let hp = 8 + 8 * i;
-            out[hp..hp + 4].copy_from_slice(&at.to_le_bytes());
+            out[hp..hp + 4].copy_from_slice(&(at as u32).to_le_bytes());
             out[hp + 4..hp + 8].copy_from_slice(&(body.len() as u32).to_le_bytes());
-        };
-        put(0, table0, &mut out);
-        put(1, &data, &mut out);
+        }
         Some(out)
     }
 }
@@ -1265,15 +1273,14 @@ pub fn analyze<R: std::io::Read + std::io::Seek>(reader: R, prog: Prog) -> Resul
             Err(e) => Err(format!("Unwrapped the GMW1 container, but the inner metadata uses a protection this tool doesn't know: {e}")),
         };
     }
-    // Baboon-style XXTEA container (no outer magic; peeled inside libil2cpp.so). Rebuild a
-    // standard v29 file carrying the string-literal tables so the editor can read them. This
-    // only needs the metadata bytes, so it runs before the (slow) library scans below.
+    // Baboon-style XXTEA container (no outer magic; peeled inside libil2cpp.so). Rebuild the
+    // standard file. This only needs the metadata bytes, so it runs before the (slow) library scans below.
     if let Some(std) = baboon::try_decrypt(&enc) {
         prog(6, 1.0, "Finished");
         return Ok(Analysis {
             encrypted: enc.clone(),
             standard: std,
-            scheme: Scheme::Custom("a Baboon-style XXTEA container (string literals recovered; re-encryption isn't supported yet)".into()),
+            scheme: Scheme::Custom("a Baboon-style XXTEA container (the whole metadata; re-encryption isn't supported yet)".into()),
             unity,
             gmw: None,
         });
@@ -1438,7 +1445,7 @@ pub fn decrypt(apk: &Path, out_root: &Path, prog: Prog) -> Result<PathBuf, Strin
         return Ok(out_file);
     }
 
-    // Baboon-style XXTEA container: peel to a standard v29 file (string-literal tables).
+    // Baboon-style XXTEA container: peel to a standard file.
     if let Some(std) = baboon::try_decrypt(&enc) {
         prog(6, 0.95, "Saving to the Desktop");
         std::fs::create_dir_all(&out_dir).map_err(|e| format!("Couldn't create the folder: {e}"))?;
