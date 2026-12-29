@@ -475,6 +475,97 @@ pub mod baboon {
     }
 }
 
+// ------------------------------------------------ TubbyVR XOR container ----
+//
+// A Unity 6 build ("TubbyVR", metadata v31) whose libil2cpp.so reads its own
+// layout of global-metadata.dat:
+//   * a 0x188-byte header, byte i XORed with (i - 0x3f), holds section offsets
+//     and sizes in shuffled order, each offset stored with its own fixed bias;
+//   * the sections follow the header back to back, in standard order, to the end
+//     of the file (the two Windows Runtime tables are empty);
+//   * seven of them are XORed by position with a key derived from their offset.
+// Recovered from the loader in libil2cpp.so and verified by dumping the known
+// build from the rebuilt standard file. Read-only, like the Baboon container.
+pub mod tubby {
+    use super::SANITY;
+
+    const HEADER: usize = 0x188;
+
+    #[derive(Clone, Copy)]
+    enum Key {
+        Plain,
+        /// byte i ^= i - offset + 42
+        A,
+        /// byte i ^= i + offset - 42
+        B,
+        /// not present in this container
+        Empty,
+    }
+    use Key::{Empty, Plain, A, B};
+
+    // (header field, bias, scramble) per section, in standard v31 header order.
+    const SECTIONS: [(usize, i64, Key); 31] = [
+        (0x48, -0x30, B), (0x4c, -0x34, B), (0x78, 0x20, A), (0x158, 0x3c, Plain), (0xa0, 0x28, A),
+        (0xa8, 0x30, B), (0x114, 0x1c, Plain), (0x94, 0x2c, Plain), (0x174, 0x20, Plain), (0x130, -0x40, Plain),
+        (0x40, -0x1c, Plain), (0x1c, -0x10, A), (0x120, -0x1c, Plain), (0x28, 0x28, Plain), (0x124, -0x30, Plain),
+        (0x2c, 0x30, Plain), (0xcc, 0x2c, Plain), (0x34, -0x1c, Plain), (0x14c, -0x34, Plain), (0x108, 0x30, Plain),
+        (0x88, 0x24, Plain), (0xa4, -0x40, B), (0x104, 0x40, Plain), (0x170, 0x1c, Plain), (0x138, -0x38, Plain),
+        (0xdc, -0x38, Plain), (0x9c, -0x2c, Plain), (0xf8, -0x2c, Plain), (0, 0, Empty), (0, 0, Empty),
+        (0x84, -0x28, Plain),
+    ];
+
+    /// Rebuild the standard file, or None if `enc` isn't this scheme.
+    pub fn try_decrypt(enc: &[u8]) -> Option<Vec<u8>> {
+        let mut head: [u8; HEADER] = enc.get(..HEADER)?.try_into().ok()?;
+        for (i, b) in head.iter_mut().enumerate() {
+            *b ^= (i as u8).wrapping_sub(0x3f);
+        }
+        let mut starts = Vec::with_capacity(SECTIONS.len());
+        for &(field, bias, key) in &SECTIONS {
+            if !matches!(key, Empty) {
+                let v = u32::from_le_bytes(head[field..field + 4].try_into().ok()?);
+                starts.push(usize::try_from(v as i64 + bias).ok()?);
+            }
+        }
+        // The first section follows the header and the rest never go backwards: a strong
+        // check that this is the right layout.
+        if starts.first() != Some(&HEADER) || starts.windows(2).any(|w| w[0] > w[1]) {
+            return None;
+        }
+        starts.push(enc.len());
+        let mut out = vec![0u8; 8 + 8 * SECTIONS.len()];
+        out[..4].copy_from_slice(&SANITY.to_le_bytes());
+        out[4..8].copy_from_slice(&31i32.to_le_bytes());
+        let mut next = 0;
+        for (i, &(_, _, key)) in SECTIONS.iter().enumerate() {
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+            let at = out.len();
+            if !matches!(key, Empty) {
+                let off = starts[next];
+                out.extend_from_slice(enc.get(off..starts[next + 1])?);
+                next += 1;
+                let base = match key {
+                    A => Some(42u8.wrapping_sub(off as u8)),
+                    B => Some((off as u8).wrapping_sub(42)),
+                    _ => None,
+                };
+                if let Some(base) = base {
+                    for (k, b) in out[at..].iter_mut().enumerate() {
+                        *b ^= base.wrapping_add(k as u8);
+                    }
+                }
+            }
+            let size = (out.len() - at) as u32;
+            let hp = 8 + 8 * i;
+            out[hp..hp + 4].copy_from_slice(&(at as u32).to_le_bytes());
+            out[hp + 4..hp + 8].copy_from_slice(&size.to_le_bytes());
+        }
+        Some(out)
+    }
+}
+
 // ---------------------------------------------------------------- ELF ----
 
 struct Elf<'a> {
@@ -1273,14 +1364,15 @@ pub fn analyze<R: std::io::Read + std::io::Seek>(reader: R, prog: Prog) -> Resul
             Err(e) => Err(format!("Unwrapped the GMW1 container, but the inner metadata uses a protection this tool doesn't know: {e}")),
         };
     }
-    // Baboon-style XXTEA container (no outer magic; peeled inside libil2cpp.so). Rebuild the
+    // Known custom containers (no outer magic; peeled inside libil2cpp.so). Rebuild the
     // standard file. This only needs the metadata bytes, so it runs before the (slow) library scans below.
-    if let Some(std) = baboon::try_decrypt(&enc) {
+    let custom = baboon::try_decrypt(&enc).map(|s| (s, "a Baboon-style XXTEA container"));
+    if let Some((std, what)) = custom.or_else(|| tubby::try_decrypt(&enc).map(|s| (s, "a TubbyVR-style XOR container"))) {
         prog(6, 1.0, "Finished");
         return Ok(Analysis {
             encrypted: enc.clone(),
             standard: std,
-            scheme: Scheme::Custom("a Baboon-style XXTEA container (the whole metadata; re-encryption isn't supported yet)".into()),
+            scheme: Scheme::Custom(format!("{what} (the whole metadata; re-encryption isn't supported yet)")),
             unity,
             gmw: None,
         });
@@ -1445,8 +1537,8 @@ pub fn decrypt(apk: &Path, out_root: &Path, prog: Prog) -> Result<PathBuf, Strin
         return Ok(out_file);
     }
 
-    // Baboon-style XXTEA container: peel to a standard file.
-    if let Some(std) = baboon::try_decrypt(&enc) {
+    // Known custom containers: rebuild the standard file.
+    if let Some(std) = baboon::try_decrypt(&enc).or_else(|| tubby::try_decrypt(&enc)) {
         prog(6, 0.95, "Saving to the Desktop");
         std::fs::create_dir_all(&out_dir).map_err(|e| format!("Couldn't create the folder: {e}"))?;
         std::fs::write(&out_file, &std).map_err(|e| format!("Couldn't save the file: {e}"))?;
