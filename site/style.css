@@ -73,6 +73,13 @@ a:hover { color: #fff; border-color: #fff; }
 .gate-btn:hover { box-shadow: 0 0 20px var(--glow-hi); transform: translateY(-1px); }
 .gate-btn:disabled { opacity: 0.5; cursor: wait; transform: none; }
 .gate-error { color: var(--bad); font-size: 12px; letter-spacing: 1px; margin: 0; }
+.gate-discord-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: #5865F2; color: #fff; border: none; border-radius: 6px;
+  padding: 10px 20px; font: 600 13px var(--mono); letter-spacing: 1px;
+  cursor: pointer; text-decoration: none; transition: background 0.2s;
+}
+.gate-discord-btn:hover { background: #4752c4; }
 @keyframes shimmer {
   0%, 100% { filter: drop-shadow(0 0 20px var(--glow-hi)); }
   50% { filter: drop-shadow(0 0 28px var(--glow-hi)) drop-shadow(0 0 8px var(--glow-fire)); }
@@ -81,7 +88,12 @@ a:hover { color: #fff; border-color: #fff; }
 .app-enter { animation: fadeIn 0.4s ease-out; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } }
 
-header { margin-bottom: 32px; text-align: center; }
+header { margin-bottom: 32px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.header-left { text-align: center; }
+.header-right { display: flex; align-items: center; gap: 8px; }
+.back-btn { background: none; border: 1px solid var(--faint); color: var(--dim); font: 11px var(--mono); padding: 4px 10px; border-radius: 4px; cursor: pointer; transition: all 0.2s; text-decoration: none; }
+.back-btn:hover { border-color: var(--hi); color: var(--hi); }
+.user-pill { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
 .logo-text { font-size: clamp(22px, 5vw, 38px); font-weight: 700; letter-spacing: 4px; line-height: 1; }
 .logo-star { color: var(--hi); text-shadow: 0 0 15px var(--glow-hi); }
 .logo-fire {

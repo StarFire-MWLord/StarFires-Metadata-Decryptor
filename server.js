@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 3000;
-const PASSWORD = process.env.ACCESS_PASSWORD || '1218';
+const AUTH_URL = (process.env.AUTH_URL || 'https://starfire.tools').replace(/\/+$/, '');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -16,23 +16,6 @@ const MIME = {
 const SITE = path.join(__dirname, 'site');
 
 const server = http.createServer((req, res) => {
-  if (req.method === 'POST' && req.url === '/api/auth') {
-    let body = '';
-    req.on('data', c => { if (body.length < 1024) body += c; });
-    req.on('end', () => {
-      try {
-        const { password } = JSON.parse(body);
-        const ok = password === PASSWORD;
-        res.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok }));
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false }));
-      }
-    });
-    return;
-  }
-
   if (req.method !== 'GET') { res.writeHead(405); res.end(); return; }
 
   let url = req.url.split('?')[0];

@@ -1,50 +1,33 @@
 'use strict';
 
 (function() {
+  var HUB = 'https://starfire.tools';
   var gateEl = document.getElementById('gate');
   var appEl = document.getElementById('app');
-  var passInput = document.getElementById('gate-pass');
-  var btn = document.getElementById('gate-btn');
-  var errEl = document.getElementById('gate-err');
 
-  function show() { gateEl.hidden = true; appEl.hidden = false; }
+  function esc(s) { var d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
 
-  function unlock() {
-    sessionStorage.setItem('sf_auth', '1');
+  function show(d) {
+    if (d) document.getElementById('user-pill').innerHTML = '<img src="' + esc(d.avatarUrl) + '" alt="" style="width:22px;height:22px;border-radius:50%">' + esc(d.globalName);
     gateEl.classList.add('gate-exit');
     setTimeout(function() { gateEl.hidden = true; appEl.hidden = false; appEl.classList.add('app-enter'); }, 350);
   }
 
-  function auth(pw) {
-    return fetch('/api/auth', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: pw })
-    }).then(function(r) {
-      if (r.status === 404) return true;
-      return r.json().then(function(d) { return d.ok === true; });
-    }).catch(function() { return true; });
-  }
-
-  function submit() {
-    if (!passInput.value) return;
-    btn.disabled = true;
-    btn.textContent = '...';
-    auth(passInput.value).then(function(ok) {
-      if (ok) { unlock(); return; }
-      errEl.hidden = false;
-      btn.disabled = false;
-      btn.textContent = 'UNLOCK';
-      passInput.value = '';
-      passInput.focus();
+  fetch(HUB + '/api/me', { credentials: 'include' })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.authorized) return show(d);
+      document.getElementById('gate-loading').style.display = 'none';
+      var btn = document.getElementById('gate-login');
+      btn.href = HUB + '/auth/discord?redirect=' + encodeURIComponent(location.href);
+      btn.style.display = 'inline-flex';
+    })
+    .catch(function() {
+      document.getElementById('gate-loading').style.display = 'none';
+      var btn = document.getElementById('gate-login');
+      btn.href = HUB + '/auth/discord?redirect=' + encodeURIComponent(location.href);
+      btn.style.display = 'inline-flex';
     });
-  }
-
-  btn.onclick = submit;
-  passInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') submit(); });
-
-  if (sessionStorage.getItem('sf_auth') === '1') { show(); return; }
-  auth('').then(function(ok) { if (ok) show(); });
 })();
 
 const $ = (id) => document.getElementById(id);
