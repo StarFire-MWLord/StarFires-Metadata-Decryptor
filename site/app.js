@@ -1,8 +1,53 @@
 'use strict';
+
+(function() {
+  var gateEl = document.getElementById('gate');
+  var appEl = document.getElementById('app');
+  var passInput = document.getElementById('gate-pass');
+  var btn = document.getElementById('gate-btn');
+  var errEl = document.getElementById('gate-err');
+
+  function show() { gateEl.hidden = true; appEl.hidden = false; }
+
+  function unlock() {
+    sessionStorage.setItem('sf_auth', '1');
+    gateEl.classList.add('gate-exit');
+    setTimeout(function() { gateEl.hidden = true; appEl.hidden = false; appEl.classList.add('app-enter'); }, 350);
+  }
+
+  function auth(pw) {
+    return fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pw })
+    }).then(function(r) {
+      if (r.status === 404) return true;
+      return r.json().then(function(d) { return d.ok === true; });
+    }).catch(function() { return true; });
+  }
+
+  function submit() {
+    if (!passInput.value) return;
+    btn.disabled = true;
+    btn.textContent = '...';
+    auth(passInput.value).then(function(ok) {
+      if (ok) { unlock(); return; }
+      errEl.hidden = false;
+      btn.disabled = false;
+      btn.textContent = 'UNLOCK';
+      passInput.value = '';
+      passInput.focus();
+    });
+  }
+
+  btn.onclick = submit;
+  passInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') submit(); });
+
+  if (sessionStorage.getItem('sf_auth') === '1') { show(); return; }
+  auth('').then(function(ok) { if (ok) show(); });
+})();
+
 const $ = (id) => document.getElementById(id);
-// The ?v= build id (stamped per deploy, see .github/workflows/pages.yml) busts the
-// browser cache so a reload after a new deploy always loads the fresh worker + WASM,
-// instead of the stale one GitHub Pages serves for up to its 10-minute max-age.
 const BUILD = new URL(document.currentScript.src).searchParams.get('v') || '';
 const worker = new Worker('worker.js?v=' + BUILD);
 const utf8 = new TextEncoder();
@@ -101,7 +146,7 @@ worker.onmessage = (e) => {
   else if (m.type === 'built') {
     built = m;
     spinOn(false);
-    $('do-build').disabled = false; $('do-build').textContent = '[ RE-ENCRYPT ]';
+    $('do-build').disabled = false; $('do-build').textContent = 'RE-ENCRYPT';
     const r = m.report, ch = r.sizeChange;
     $('build-report').textContent =
       `[ OK ] ${r.edited} string${r.edited === 1 ? '' : 's'} changed\n` +
@@ -112,7 +157,7 @@ worker.onmessage = (e) => {
   } else if (m.type === 'error') {
     if (lastStep) { logLine(lastStep, 'done'); lastStep = ''; }
     spinOn(false);
-    $('do-build').disabled = false; $('do-build').textContent = '[ RE-ENCRYPT ]';
+    $('do-build').disabled = false; $('do-build').textContent = 'RE-ENCRYPT';
     if (m.cmd === 'open') show('drop', true);
     logLine('FAIL: ' + m.message, 'r');
     $('err').textContent = `[ FAIL ] ${m.message}`;
@@ -163,7 +208,7 @@ function matches() {
 function changed() {
   built = null;
   show('build-out', false);
-  $('only').textContent = `[ EDITED: ${edits.size} ]`;
+  $('only').textContent = `EDITED: ${edits.size}`;
 }
 
 const fit = (ta) => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
@@ -178,7 +223,7 @@ function row(i) {
   ta.readOnly = binary.has(i);
   const side = el('div', 'side');
   const info = el('span');
-  const undo = el('button', 'btn small', '[ UNDO ]');
+  const undo = el('button', 'btn small', 'UNDO');
   const upd = () => {
     const ed = edits.has(i);
     const a = len(strings[i]), b = len(ed ? edits.get(i) : strings[i]);
@@ -234,7 +279,7 @@ window.addEventListener('scroll', () => {
 
 // ---- re-encrypt
 $('do-build').onclick = () => {
-  $('do-build').disabled = true; $('do-build').textContent = '[ WORKING... ]';
+  $('do-build').disabled = true; $('do-build').textContent = 'WORKING...';
   show('err', false);
   logLine(`re-encrypting with ${edits.size} edit${edits.size === 1 ? '' : 's'}...`, 'a');
   live('re-encrypting and verifying'); spinOn(true);

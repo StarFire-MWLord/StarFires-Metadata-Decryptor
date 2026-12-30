@@ -1,0 +1,10 @@
+target/
+web/target/
+.git/
+.github/
+*.exe
+assets/Il2CppDumper.exe
+shots/
+w472/
+re/work/
+__pycache__/

@@ -3,83 +3,90 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Decrypt, edit and re-encrypt Unity IL2CPP global-metadata.dat in your browser.">
-<meta name="theme-color" content="#0a0806">
-<title>Metadata Tools</title>
+<meta name="description" content="StarFires Metadata Decryptor — Decrypt, edit and re-encrypt Unity IL2CPP global-metadata.dat">
+<meta name="theme-color" content="#07070e">
+<title>StarFires Metadata Decryptor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="crt" aria-hidden="true"></div>
+
+<div id="gate" class="gate">
+  <div class="gate-box">
+    <div class="gate-brand">STARFIRES</div>
+    <div class="gate-sub">METADATA DECRYPTOR</div>
+    <div class="gate-line"></div>
+    <div class="gate-form">
+      <input type="password" id="gate-pass" class="gate-input" placeholder="access code" autocomplete="off" spellcheck="false">
+      <button id="gate-btn" class="gate-btn" type="button">UNLOCK</button>
+    </div>
+    <p id="gate-err" class="gate-error" hidden>access denied</p>
+  </div>
+</div>
+
+<div id="app" hidden>
 <main>
 
 <header>
-<pre class="logo" aria-label="Metadata Tools"> __  __  _____  _____     _     ____      _     _____     _
-|  \/  || ____||_   _|   / \   |  _ \    / \   |_   _|   / \
-| |\/| ||  _|    | |    / _ \  | | | |  / _ \    | |    / _ \
-| |  | || |___   | |   / ___ \ | |_| | / ___ \   | |   / ___ \
-|_|  |_||_____|  |_|  /_/   \_\|____/ /_/   \_\  |_|  /_/   \_\
- _____   ___    ___   _      ____
-|_   _| / _ \  / _ \ | |    / ___|
-  | |  | | | || | | || |    \___ \
-  | |  | |_| || |_| || |___  ___) |
-  |_|   \___/  \___/ |_____||____/</pre>
+  <div class="logo-text"><span class="logo-star">STAR</span><span class="logo-fire">FIRES</span></div>
+  <div class="logo-sub">METADATA DECRYPTOR</div>
 </header>
 
 <section class="box" id="s-load">
-<div class="bar-top"><span>+</span><i></i><span class="label">[ 01 &middot; LOAD ]</span><i></i><span>+</span></div>
-<div class="inner">
-<input type="file" id="pick" accept=".apk,.zip" hidden>
-<button id="drop" class="drop" type="button">
-<pre>      |
-    \ | /         drop an APK here
-     \|/
-      V           or click to choose one
-   -------</pre>
-</button>
-<pre id="err" class="bad" hidden></pre>
-<div id="result" hidden>
-<pre id="res" class="res"></pre>
-<p class="actions"><button id="dl-dec" class="btn">[ DOWNLOAD DECRYPTED ]</button><button id="again" class="btn ghost">[ OPEN ANOTHER ]</button></p>
-</div>
-</div>
-<div class="bar-bot"><span>+</span><i></i><span>+</span></div>
+  <div class="bar-top"><span class="corner">&#9670;</span><i></i><span class="label">01 &mdash; LOAD</span><i></i><span class="corner">&#9670;</span></div>
+  <div class="inner">
+    <input type="file" id="pick" accept=".apk,.zip" hidden>
+    <button id="drop" class="drop" type="button">
+      <div class="drop-icon">&#11041;</div>
+      <div class="drop-text">Drop an APK here<br><span class="dim">or click to choose one</span></div>
+    </button>
+    <pre id="err" class="bad" hidden></pre>
+    <div id="result" hidden>
+      <pre id="res" class="res"></pre>
+      <p class="actions"><button id="dl-dec" class="btn">DOWNLOAD DECRYPTED</button><button id="again" class="btn ghost">OPEN ANOTHER</button></p>
+    </div>
+  </div>
+  <div class="bar-bot"><span class="corner">&#9670;</span><i></i><span class="corner">&#9670;</span></div>
 </section>
 
 <section class="box" id="editor" hidden>
-<div class="bar-top"><span>+</span><i></i><span class="label">[ 02 &middot; STRINGS ]</span><i></i><span>+</span></div>
-<div class="inner">
-<div class="search"><span class="hi">search&gt;</span><input id="search" autocomplete="off" spellcheck="false" placeholder="type to filter, or a #number"><button id="only" class="btn small">[ EDITED: 0 ]</button></div>
-<p class="dim small center">\n new line &middot; \t tab &middot; \\ backslash &middot; strings can grow or shrink</p>
-<div id="list"></div>
-<p id="more" class="dim small center"></p>
-</div>
-<div class="bar-bot"><span>+</span><i></i><span>+</span></div>
+  <div class="bar-top"><span class="corner">&#9670;</span><i></i><span class="label">02 &mdash; STRINGS</span><i></i><span class="corner">&#9670;</span></div>
+  <div class="inner">
+    <div class="search"><span class="hi">search&#9656;</span><input id="search" autocomplete="off" spellcheck="false" placeholder="type to filter, or a #number"><button id="only" class="btn small">EDITED: 0</button></div>
+    <p class="dim small center">\n new line &middot; \t tab &middot; \\ backslash &middot; strings can grow or shrink</p>
+    <div id="list"></div>
+    <p id="more" class="dim small center"></p>
+  </div>
+  <div class="bar-bot"><span class="corner">&#9670;</span><i></i><span class="corner">&#9670;</span></div>
 </section>
 
 <section class="box" id="build" hidden>
-<div class="bar-top"><span>+</span><i></i><span class="label">[ 03 &middot; RE-ENCRYPT ]</span><i></i><span>+</span></div>
-<div class="inner center">
-<p class="dim small">writes global-metadata.dat back in the game's own protected format, then decrypts it again to prove it.</p>
-<p class="actions"><button id="do-build" class="btn big">[ RE-ENCRYPT ]</button></p>
-<div id="build-out" hidden>
-<pre id="build-report" class="ok"></pre>
-<p class="actions"><button id="dl-enc" class="btn">[ DOWNLOAD global-metadata.dat ]</button><button id="dl-edec" class="btn ghost">[ DECRYPTED COPY ]</button></p>
-<pre class="dim small">next: put it back at assets/bin/Data/Managed/Metadata/global-metadata.dat
+  <div class="bar-top"><span class="corner">&#9670;</span><i></i><span class="label">03 &mdash; RE-ENCRYPT</span><i></i><span class="corner">&#9670;</span></div>
+  <div class="inner center">
+    <p class="dim small">writes global-metadata.dat back in the game's own protected format, then decrypts it again to prove it.</p>
+    <p class="actions"><button id="do-build" class="btn big">RE-ENCRYPT</button></p>
+    <div id="build-out" hidden>
+      <pre id="build-report" class="ok"></pre>
+      <p class="actions"><button id="dl-enc" class="btn">DOWNLOAD global-metadata.dat</button><button id="dl-edec" class="btn ghost">DECRYPTED COPY</button></p>
+      <pre class="dim small">next: put it back at assets/bin/Data/Managed/Metadata/global-metadata.dat
       inside the APK, then zipalign + sign the APK again.</pre>
-</div>
-</div>
-<div class="bar-bot"><span>+</span><i></i><span>+</span></div>
+    </div>
+  </div>
+  <div class="bar-bot"><span class="corner">&#9670;</span><i></i><span class="corner">&#9670;</span></div>
 </section>
 
 <section class="box" id="s-log">
-<div class="bar-top"><span>+</span><i></i><span class="label">[ LOG ]</span><i></i><span>+</span></div>
-<div class="inner">
-<pre id="log" class="log">&gt; engine loading...</pre>
-</div>
-<div class="bar-bot"><span>+</span><i></i><span>+</span></div>
+  <div class="bar-top"><span class="corner">&#9670;</span><i></i><span class="label">LOG</span><i></i><span class="corner">&#9670;</span></div>
+  <div class="inner">
+    <pre id="log" class="log">&gt; engine loading...</pre>
+  </div>
+  <div class="bar-bot"><span class="corner">&#9670;</span><i></i><span class="corner">&#9670;</span></div>
 </section>
 
 </main>
+</div>
 <script src="app.js?v=__BUILD__"></script>
 </body>
 </html>
