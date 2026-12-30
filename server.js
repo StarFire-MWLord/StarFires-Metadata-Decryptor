@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 3000;
-const AUTH_URL = (process.env.AUTH_URL || 'https://starfire.tools').replace(/\/+$/, '');
+const AUTH_URL = (process.env.AUTH_URL || 'https://www.starfire.tools').replace(/\/+$/, '');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

@@ -1,7 +1,7 @@
 'use strict';
 
 (function() {
-  var HUB = 'https://starfire.tools';
+  var HUB = 'https://www.starfire.tools';
   var gateEl = document.getElementById('gate');
   var appEl = document.getElementById('app');
 
